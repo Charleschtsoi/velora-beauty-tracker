@@ -212,18 +212,6 @@ async function main() {
 
     console.log(`\nAttempt ${attempt}/${retries}: starting tunnel on port ${port}...\n`);
 
-    // Optional but useful: keep the project’s existing diagnostics log consistent.
-    // (If this fails, we still attempt to run Expo.)
-    try {
-      spawn("node", ["scripts/expo-connection-diagnostic.js", "tunnel"], {
-        cwd: projectRoot,
-        stdio: "ignore",
-        env: process.env,
-      });
-    } catch {
-      // ignore
-    }
-
     try {
       await runExpoStart({ port });
       // If Expo exits after becoming ready, just end.

@@ -47,10 +47,17 @@ web-build/
 .env.local
 .env.*.local
 
-# Debug logs
+# Debug logs & editor artifacts
 *.log
 .cursor/
+.cursorrules
 debug.log
+
+# Tests & artifacts
+coverage/
+playwright-report/
+test-results/
+artifacts/
 
 # TypeScript
 *.tsbuildinfo
@@ -62,5 +69,3 @@ debug.log
 *.tmp
 *.temp
 
-# Package lock (optional - some prefer to commit it)
-# package-lock.json

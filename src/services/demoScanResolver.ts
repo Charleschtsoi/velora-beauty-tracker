@@ -18,7 +18,7 @@ function normalize(value: string): string {
     .trim();
 }
 
-function buildHaystackFromText(parts: Array<string | null | undefined>): string {
+function buildHaystackFromText(parts: (string | null | undefined)[]): string {
   return normalize(parts.filter(Boolean).join(' '));
 }
 

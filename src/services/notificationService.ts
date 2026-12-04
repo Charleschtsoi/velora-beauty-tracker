@@ -1,5 +1,4 @@
 import { Product } from '../types/product.types';
-import { supabase } from './supabase';
 import { getDaysUntilExpiration } from '../utils/dateHelpers';
 
 /**

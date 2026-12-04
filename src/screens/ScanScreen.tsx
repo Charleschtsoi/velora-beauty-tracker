@@ -10,11 +10,9 @@ import {
   Platform,
   ActivityIndicator,
   Animated,
-  Modal,
-  ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CameraView, useCameraPermissions, BarcodeScanningResult, type CameraType } from 'expo-camera';
+import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -48,8 +46,18 @@ import { colors, spacing, radius, shadow, typography } from '../theme';
 import { scanCameraCopy, truncateBarcodeForDisplay, normalizeCaptureError } from '../copy/scanCamera';
 import { getPresenterPickerCopy, showcaseCopy } from '../copy/showcaseCopy';
 import { toUserFacingAiError } from '../utils/userFacingErrors';
-import { FIXTURE_AI_FIELDS_MIXED } from '../utils/addProductFixtures';
+import {
+  FIXTURE_AI_FIELDS_MIXED,
+  FIXTURE_UPC_FIELDS_HIGH,
+} from '../utils/addProductFixtures';
+import {
+  formatDemoProductLabel,
+  formatDetectionSummary,
+  mapLookupDataToFields,
+} from '../utils/scanHelpers';
 import { ScanCameraHint } from '../components/scan/ScanCameraHint';
+import { PresenterPickerModal } from '../components/scan/PresenterPickerModal';
+import { ScanPermissionFallback } from '../components/scan/ScanPermissionFallback';
 
 const { width, height } = Dimensions.get('window');
 /** Portrait-leaning frame: better for tubes, bottles, vertical labels */
@@ -85,21 +93,6 @@ type PostBarcodeCaptureContext =
       upcData?: Record<string, { value: string | null; confidence: number | null; source: string }>;
       scanNotFound?: boolean;
     };
-
-function formatDemoProductLabel(product: DemoProductInput): string {
-  return `${product.brand} · ${product.name}`;
-}
-
-function formatDetectionSummary(fields?: Partial<AIFieldMap> | null): string | null {
-  if (!fields) return null;
-  const brand = fields.brand?.value?.trim();
-  const name = fields.name?.value?.trim();
-  const parts = [brand, name].filter(Boolean) as string[];
-  if (parts.length > 0) return parts.join(' · ');
-  const color = fields.packagingColor?.value?.trim();
-  if (color) return `packaging (${color})`;
-  return null;
-}
 
 type ScanNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Scan'>;
 
@@ -404,7 +397,7 @@ export default function ScanScreen() {
     if (!DEMO_MODE || scanMode !== 'ai' || !isScanning || cameraReady) return;
     const t = setTimeout(() => setCameraReady(true), 2500);
     return () => clearTimeout(t);
-  }, [DEMO_MODE, scanMode, isScanning, cameraReady]);
+  }, [scanMode, isScanning, cameraReady]);
 
   useEffect(() => {
     if (!isScanning || scanMode !== 'barcode') {
@@ -459,29 +452,6 @@ export default function ScanScreen() {
       handleBarCodeScanned(result);
     }
   };
-
-  const mapLookupDataToFields = (
-    lookupData: Record<string, unknown> | undefined,
-    confidence: number | null
-  ): Record<string, { value: string | null; confidence: number | null; source: string }> => ({
-    name: { value: (lookupData?.name as string | null) ?? null, confidence, source: 'barcode' },
-    brand: { value: (lookupData?.brand as string | null) ?? null, confidence, source: 'barcode' },
-    category: { value: (lookupData?.category as string | null) ?? null, confidence, source: 'barcode' },
-    expirationDate: {
-      value:
-        (lookupData?.expirationDate as string | null) ??
-        (lookupData?.expiration_date as string | null) ??
-        null,
-      confidence,
-      source: 'barcode',
-    },
-    ingredients: {
-      value: (lookupData?.ingredients as string | null) ?? null,
-      confidence,
-      source: 'barcode',
-    },
-    notes: { value: null, confidence: null, source: 'barcode' },
-  });
 
   const handleBarCodeScanned = async ({ type, data }: BarcodeScanningResult) => {
     if (scanned || processingScanRef.current) return;
@@ -576,7 +546,7 @@ export default function ScanScreen() {
       });
       setScanned(false);
       processingScanRef.current = false;
-    } catch (error) {
+    } catch {
       setScanned(false);
       setIsScanning(false);
       setIsAddingDemo(false);
@@ -941,22 +911,17 @@ export default function ScanScreen() {
     }
   };
 
-  // Loading state
-  if (!permission) {
-    return (
-      <SafeAreaView style={styles.container} edges={['top']}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={styles.loadingText}>Requesting camera permission...</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   const openFixtureReviewForm = () => {
     openAddProduct({
       aiData: FIXTURE_AI_FIELDS_MIXED,
       scanNotFound: true,
+    });
+  };
+
+  const openSampleBarcodeReviewForm = () => {
+    openAddProduct({
+      barcode: '3337875597388',
+      upcData: FIXTURE_UPC_FIELDS_HIGH,
     });
   };
 
@@ -968,61 +933,45 @@ export default function ScanScreen() {
         testID="dev-fixture-review-link"
       >
         <Text style={styles.devFixtureLinkText}>
-          Dev: open review form with fixture AI fields (not live Gemini)
+          Try sample AI review (offline fixture — not live Gemini)
         </Text>
       </TouchableOpacity>
     ) : null;
 
+  // Loading state
+  if (!permission) {
+    return (
+      <ScanPermissionFallback
+        variant="loading"
+        onManualEntry={handleManualEntry}
+        onOpenSampleAiReview={openFixtureReviewForm}
+        onOpenSampleBarcodeReview={openSampleBarcodeReviewForm}
+      />
+    );
+  }
+
   // Permission denied state
   if (!permission.granted) {
     return (
-      <SafeAreaView style={styles.container} edges={['top']}>
-        <View style={styles.permissionContainer}>
-          <Ionicons name="camera-outline" size={64} color={colors.textTertiary} />
-          <Text style={styles.permissionTitle}>Camera Permission Required</Text>
-          <Text style={styles.permissionText}>
-            We need access to your camera to scan product barcodes. Please grant permission in your device settings.
-          </Text>
-          <TouchableOpacity
-            style={styles.permissionButton}
-            onPress={requestPermission}
-            testID="request-permission-button"
-          >
-            <Text style={styles.permissionButtonText}>Grant Permission</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.manualEntryButton}
-            onPress={handleManualEntry}
-            testID="manual-entry-fallback-button"
-          >
-            <Text style={styles.manualEntryButtonText}>Use Manual Entry Instead</Text>
-          </TouchableOpacity>
-          {renderDevFixtureLink()}
-        </View>
-      </SafeAreaView>
+      <ScanPermissionFallback
+        variant="permission-denied"
+        onRequestPermission={requestPermission}
+        onManualEntry={handleManualEntry}
+        onOpenSampleAiReview={openFixtureReviewForm}
+        onOpenSampleBarcodeReview={openSampleBarcodeReviewForm}
+      />
     );
   }
 
   // Camera not available state
   if (!cameraAvailable) {
     return (
-      <SafeAreaView style={styles.container} edges={['top']}>
-        <View style={styles.permissionContainer}>
-          <Ionicons name="alert-circle-outline" size={64} color={colors.statusExpired} />
-          <Text style={styles.permissionTitle}>Camera Not Available</Text>
-          <Text style={styles.permissionText}>
-            Camera is not available on this device. Please use manual entry to add products.
-          </Text>
-          <TouchableOpacity
-            style={styles.manualEntryButton}
-            onPress={handleManualEntry}
-            testID="manual-entry-button"
-          >
-            <Text style={styles.manualEntryButtonText}>Use Manual Entry</Text>
-          </TouchableOpacity>
-          {renderDevFixtureLink()}
-        </View>
-      </SafeAreaView>
+      <ScanPermissionFallback
+        variant="camera-unavailable"
+        onManualEntry={handleManualEntry}
+        onOpenSampleAiReview={openFixtureReviewForm}
+        onOpenSampleBarcodeReview={openSampleBarcodeReviewForm}
+      />
     );
   }
 
@@ -1031,46 +980,13 @@ export default function ScanScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <Modal
+      <PresenterPickerModal
         visible={presenterPickerVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={closePresenterPicker}
-      >
-        <View style={styles.presenterModalBackdrop}>
-          <View style={styles.presenterModalCard}>
-            <Text style={styles.presenterModalEyebrow}>{showcaseCopy.pickerEyebrow}</Text>
-            <Text style={styles.presenterModalTitle}>{showcaseCopy.pickerTitle}</Text>
-            <Text style={styles.presenterModalCopy}>{presenterPickerCopy}</Text>
-            <ScrollView
-              style={styles.presenterList}
-              contentContainerStyle={styles.presenterListContent}
-              showsVerticalScrollIndicator={false}
-            >
-              {DEMO_PRODUCTS.map((product) => (
-                <TouchableOpacity
-                  key={product.id}
-                  style={styles.presenterItem}
-                  onPress={() => handlePresenterSelect(product.id)}
-                  activeOpacity={0.8}
-                >
-                  <View style={styles.presenterItemContent}>
-                    <Text style={styles.presenterItemBrand}>{product.brand}</Text>
-                    <Text style={styles.presenterItemName}>{product.name}</Text>
-                    <Text style={styles.presenterItemMeta}>
-                      {product.volume} • {product.matcherHints.packagingColor}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-            <TouchableOpacity style={styles.presenterCloseButton} onPress={closePresenterPicker}>
-              <Text style={styles.presenterCloseButtonText}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+        copy={presenterPickerCopy}
+        products={DEMO_PRODUCTS}
+        onSelect={handlePresenterSelect}
+        onClose={closePresenterPicker}
+      />
       {isAddingDemo && (
         <View style={styles.thinkingOverlay}>
           <ActivityIndicator size="large" color={colors.white} />
@@ -1421,84 +1337,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.primary,
   },
-  presenterModalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-  },
-  presenterModalCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.xl,
-    padding: spacing.lg,
-    maxHeight: '75%',
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-  },
-  presenterModalEyebrow: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-  },
-  presenterModalTitle: {
-    ...typography.cardTitle,
-    color: colors.textPrimary,
-    marginTop: spacing.xs,
-  },
-  presenterModalCopy: {
-    ...typography.body,
-    color: colors.textSecondary,
-    marginTop: spacing.xs,
-    lineHeight: 20,
-  },
-  presenterList: {
-    marginTop: spacing.md,
-  },
-  presenterListContent: {
-    gap: spacing.sm,
-  },
-  presenterItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.lg,
-    backgroundColor: colors.cream,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-  },
-  presenterItemContent: {
-    flex: 1,
-    paddingRight: spacing.sm,
-  },
-  presenterItemBrand: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-  },
-  presenterItemName: {
-    ...typography.bodyLargeStrong,
-    color: colors.textPrimary,
-    marginTop: 2,
-  },
-  presenterItemMeta: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    marginTop: 4,
-  },
-  presenterCloseButton: {
-    marginTop: spacing.md,
-    alignSelf: 'flex-end',
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-  },
-  presenterCloseButtonText: {
-    ...typography.bodyStrong,
-    color: colors.link,
-  },
   thinkingOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0,0,0,0.65)',
@@ -1510,59 +1348,6 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     ...typography.bodyLargeStrong,
     color: colors.white,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingText: {
-    marginTop: spacing.sm,
-    ...typography.bodyLarge,
-    color: colors.textSecondary,
-  },
-  permissionContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: spacing.xxl,
-  },
-  permissionTitle: {
-    ...typography.title,
-    color: colors.textPrimary,
-    marginTop: spacing.md,
-    marginBottom: spacing.xs,
-    textAlign: 'center',
-  },
-  permissionText: {
-    ...typography.body,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: spacing.lg,
-  },
-  permissionButton: {
-    backgroundColor: colors.primary,
-    borderRadius: radius.md,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    marginBottom: spacing.sm,
-  },
-  permissionButtonText: {
-    ...typography.bodyLargeStrong,
-    color: colors.white,
-  },
-  manualEntryButton: {
-    backgroundColor: 'transparent',
-    borderRadius: radius.md,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.primary,
-  },
-  manualEntryButtonText: {
-    ...typography.bodyLargeStrong,
-    color: colors.primary,
   },
   cameraContainer: {
     flex: 1,

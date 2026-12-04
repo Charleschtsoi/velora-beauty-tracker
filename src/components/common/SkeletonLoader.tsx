@@ -31,7 +31,7 @@ export default function SkeletonLoader({
         }),
       ])
     ).start();
-  }, []);
+  }, [shimmerAnim]);
 
   const opacity = shimmerAnim.interpolate({
     inputRange: [0, 1],

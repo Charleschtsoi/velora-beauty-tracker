@@ -13,9 +13,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useProducts } from '../context/ProductContext';
-import { Product, ProductCategory } from '../types/product.types';
+import { Product, ProductCategory , ExpirationStatus } from '../types/product.types';
 import { getExpirationStatus } from '../utils/dateHelpers';
-import { ExpirationStatus } from '../types/product.types';
 import ProductListItem from '../components/products/ProductListItem';
 import SearchBar from '../components/common/SearchBar';
 import FilterMenu, {
@@ -268,7 +267,7 @@ export default function InventoryScreen() {
               await cancelPAOReminder(product.id);
               await deleteProduct(product.id);
               Alert.alert('Success', 'Product deleted successfully');
-            } catch (error) {
+            } catch {
               Alert.alert('Error', 'Failed to delete product. Please try again.');
             }
           },

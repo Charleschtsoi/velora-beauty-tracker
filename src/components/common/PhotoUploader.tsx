@@ -54,7 +54,7 @@ export default function PhotoUploader({
       if (!result.canceled && result.assets[0]) {
         onPhotoSelected(result.assets[0].uri);
       }
-    } catch (error) {
+    } catch {
       Alert.alert('Error', 'Failed to pick image. Please try again.');
     } finally {
       setLoading(false);
@@ -82,7 +82,7 @@ export default function PhotoUploader({
       if (!result.canceled && result.assets[0]) {
         onPhotoSelected(result.assets[0].uri);
       }
-    } catch (error) {
+    } catch {
       Alert.alert('Error', 'Failed to take photo. Please try again.');
     } finally {
       setLoading(false);

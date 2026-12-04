@@ -1,7 +1,15 @@
 // Supabase Edge Function: lookup-product
-// Looks up product metadata by barcode using a cache + Open Food Facts.
+// Looks up product metadata by barcode using demo catalog -> cache -> Open Food Facts.
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  getClientIp,
+  jsonResponse,
+  OPEN_FOOD_FACTS_TIMEOUT_MS,
+  optionsResponse,
+  SlidingWindowRateLimiter,
+  validateBarcode,
+} from '../_shared/security.ts';
 
 interface CacheRecord {
   barcode: string;
@@ -39,29 +47,26 @@ interface LookupResponse {
   error?: string;
 }
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
-
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
 const SERVICE_ROLE_KEY =
-  Deno.env.get("SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  Deno.env.get('SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
 if (!SUPABASE_URL) {
-  console.warn("SUPABASE_URL is not set. Edge function will fail.");
+  console.warn('SUPABASE_URL is not set. Edge function cache/catalog lookup disabled.');
 }
 
-const supabase = SUPABASE_URL && SERVICE_ROLE_KEY
-  ? createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    })
-  : null;
+const supabase =
+  SUPABASE_URL && SERVICE_ROLE_KEY
+    ? createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+        },
+      })
+    : null;
 
 const CACHE_TTL_HOURS = 24 * 7; // 7 days
+const rateLimiter = new SlidingWindowRateLimiter(60, 60_000); // 60 req / min per IP
 
 function mapDemoProductRow(row: DemoProductRow): Record<string, unknown> {
   return {
@@ -81,7 +86,7 @@ function mapDemoProductRow(row: DemoProductRow): Record<string, unknown> {
     packagingColor: row.packaging_color,
     primaryOcrCues: row.primary_ocr_cues,
     secondaryOcrCues: row.secondary_ocr_cues,
-    source: "demo_catalog",
+    source: 'demo_catalog',
     confidence: 1,
     demoProduct: {
       id: row.id,
@@ -110,7 +115,7 @@ function mapDemoProductRow(row: DemoProductRow): Record<string, unknown> {
 async function fetchFromDemoCatalog(barcode: string): Promise<LookupResponse | null> {
   if (!supabase) return null;
   const { data, error } = await supabase
-    .from<DemoProductRow>("demo_products")
+    .from<DemoProductRow>('demo_products')
     .select(`
       id,
       name,
@@ -130,8 +135,8 @@ async function fetchFromDemoCatalog(barcode: string): Promise<LookupResponse | n
       enabled,
       sort_order
     `)
-    .eq("barcode", barcode)
-    .eq("enabled", true)
+    .eq('barcode', barcode)
+    .eq('enabled', true)
     .maybeSingle();
 
   if (error || !data) {
@@ -149,9 +154,9 @@ async function fetchFromDemoCatalog(barcode: string): Promise<LookupResponse | n
 async function fetchFromCache(barcode: string): Promise<LookupResponse | null> {
   if (!supabase) return null;
   const { data, error } = await supabase
-    .from<CacheRecord>("product_cache")
-    .select("payload, confidence, updated_at")
-    .eq("barcode", barcode)
+    .from<CacheRecord>('product_cache')
+    .select('payload, confidence, updated_at')
+    .eq('barcode', barcode)
     .maybeSingle();
 
   if (error || !data) {
@@ -178,36 +183,37 @@ async function saveToCache(
   confidence: number | undefined,
 ) {
   if (!supabase) return;
-  await supabase
-    .from("product_cache")
-    .upsert(
-      {
-        barcode,
-        payload,
-        confidence: confidence ?? null,
-        source: "openfoodfacts",
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "barcode" },
-    );
+  await supabase.from('product_cache').upsert(
+    {
+      barcode,
+      payload,
+      confidence: confidence ?? null,
+      source: 'openfoodfacts',
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'barcode' },
+  );
 }
 
 function mapOpenFoodFacts(
-  raw: Record<string, any>,
+  raw: Record<string, unknown>,
 ): { data: Record<string, unknown>; confidence: number } {
-  const product = raw.product ?? {};
+  const product = (raw.product as Record<string, unknown> | undefined) ?? {};
   const status = raw.status;
-
   const confidence = status === 1 ? 0.9 : 0.3;
+
+  const categories = Array.isArray(product.categories_tags) ? product.categories_tags : [];
+  const firstCategory =
+    typeof categories[0] === 'string' ? categories[0].replace('en:', '') : null;
 
   const cleaned = {
     name: product.product_name || null,
-    brand: product.brands ? String(product.brands).split(",")[0]?.trim() ?? null : null,
-    category: product.categories_tags?.[0]?.replace("en:", "") ?? null,
+    brand: product.brands ? String(product.brands).split(',')[0]?.trim() ?? null : null,
+    category: firstCategory,
     size: product.quantity || null,
     ingredients: product.ingredients_text || null,
     image: product.image_front_small_url || product.image_url || null,
-    source: "openfoodfacts",
+    source: 'openfoodfacts',
     confidence,
     barcode: product._id || raw.code,
   };
@@ -215,26 +221,47 @@ function mapOpenFoodFacts(
   return { data: cleaned, confidence };
 }
 
-async function fetchFromOpenFoodFacts(
-  barcode: string,
-): Promise<LookupResponse> {
-  const url =
-    `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`;
-  const res = await fetch(url);
-  if (!res.ok) {
+async function fetchFromOpenFoodFacts(barcode: string): Promise<{ body: LookupResponse; status: number }> {
+  const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`;
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: { 'User-Agent': 'VeloraBeautyTracker/1.0 (https://github.com/Charleschtsoi/velora-beauty-tracker)' },
+      signal: AbortSignal.timeout(OPEN_FOOD_FACTS_TIMEOUT_MS),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'TimeoutError') {
+      return {
+        status: 504,
+        body: { success: false, fromCache: false, error: 'Barcode lookup timed out' },
+      };
+    }
     return {
-      success: false,
-      fromCache: false,
-      error: `External API error: ${res.status} ${res.statusText}`,
+      status: 502,
+      body: { success: false, fromCache: false, error: 'Unable to reach product lookup service' },
     };
   }
 
-  const json = await res.json();
+  if (!res.ok) {
+    return {
+      status: 502,
+      body: {
+        success: false,
+        fromCache: false,
+        error: `External API error: ${res.status} ${res.statusText}`,
+      },
+    };
+  }
+
+  const json = (await res.json()) as Record<string, unknown>;
   if (json.status !== 1) {
     return {
-      success: false,
-      fromCache: false,
-      error: "Product not found in Open Food Facts",
+      status: 404,
+      body: {
+        success: false,
+        fromCache: false,
+        error: 'Product not found in Open Food Facts',
+      },
     };
   }
 
@@ -242,67 +269,58 @@ async function fetchFromOpenFoodFacts(
   await saveToCache(barcode, data, confidence);
 
   return {
-    success: true,
-    fromCache: false,
-    data,
-    confidence,
+    status: 200,
+    body: {
+      success: true,
+      fromCache: false,
+      data,
+      confidence,
+    },
   };
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") {
-    return new Response(null, { headers: corsHeaders });
+  if (req.method === 'OPTIONS') {
+    return optionsResponse();
   }
 
-  if (req.method !== "POST") {
-    return new Response(
-      JSON.stringify({ success: false, error: "Method not allowed" }),
-      {
-        status: 405,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      },
+  if (req.method !== 'POST') {
+    return jsonResponse({ success: false, fromCache: false, error: 'Method not allowed' }, 405);
+  }
+
+  const limit = rateLimiter.check(getClientIp(req));
+  if (!limit.allowed) {
+    return jsonResponse(
+      { success: false, fromCache: false, error: 'Too many requests. Please wait a moment.' },
+      429,
+      { 'Retry-After': String(limit.retryAfterSeconds) },
     );
   }
 
   try {
     const body = await req.json().catch(() => null);
-    const barcode = body?.barcode?.toString().trim();
+    const barcodeCheck = validateBarcode((body as Record<string, unknown> | null)?.barcode);
 
-    if (!barcode || barcode.length < 5) {
-      return new Response(
-        JSON.stringify({ success: false, error: "Invalid barcode" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-      );
+    if (!barcodeCheck.ok) {
+      return jsonResponse({ success: false, fromCache: false, error: barcodeCheck.error }, 400);
     }
+
+    const { barcode } = barcodeCheck;
 
     const demoCatalogResult = await fetchFromDemoCatalog(barcode);
     if (demoCatalogResult) {
-      return new Response(JSON.stringify(demoCatalogResult), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return jsonResponse(demoCatalogResult);
     }
 
-    // Try cache next
     const cached = await fetchFromCache(barcode);
     if (cached) {
-      return new Response(JSON.stringify(cached), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return jsonResponse(cached);
     }
 
-    // Fetch from upstream
-    const result = await fetchFromOpenFoodFacts(barcode);
-    const status = result.success ? 200 : 404;
-
-    return new Response(JSON.stringify(result), {
-      status,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    const upstream = await fetchFromOpenFoodFacts(barcode);
+    return jsonResponse(upstream.body, upstream.status);
   } catch (error) {
-    console.error("lookup-product error", error);
-    return new Response(
-      JSON.stringify({ success: false, error: "Unexpected error" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-    );
+    console.error('lookup-product error', error);
+    return jsonResponse({ success: false, fromCache: false, error: 'Unexpected error' }, 500);
   }
 });

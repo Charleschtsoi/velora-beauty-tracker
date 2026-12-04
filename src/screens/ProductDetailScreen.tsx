@@ -14,9 +14,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useProducts } from '../context/ProductContext';
-import { Product, ProductCategory } from '../types/product.types';
+import { Product, ProductCategory , ExpirationStatus } from '../types/product.types';
 import { getExpirationStatus, formatDate, getDaysUntilExpiration } from '../utils/dateHelpers';
-import { ExpirationStatus } from '../types/product.types';
 import PhotoUploader from '../components/common/PhotoUploader';
 import DatePickerField from '../components/common/DatePickerField';
 import DropdownSelect from '../components/common/DropdownSelect';
@@ -227,7 +226,7 @@ export default function ProductDetailScreen() {
               await deleteProduct(product.id);
               showToast('Product deleted successfully!', 'success');
               setTimeout(() => navigation.goBack(), 500);
-            } catch (error) {
+            } catch {
               showToast('Failed to delete product. Please try again.', 'error');
             }
           },
@@ -256,7 +255,7 @@ export default function ProductDetailScreen() {
                 usageCount: Math.max(1, currentQuantity - 1),
               });
               showToast('Quantity updated', 'success');
-            } catch (error) {
+            } catch {
               showToast('Failed to update quantity. Please try again.', 'error');
             }
           },

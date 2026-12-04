@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parsePriceInput, validateAddProductForm } from './addProductValidation.ts';
+import { parsePriceInput, validateAddProductForm } from './addProductValidation';
 
 describe('parsePriceInput', () => {
   it('accepts empty as undefined and rejects negatives', () => {
