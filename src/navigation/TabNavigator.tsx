@@ -19,6 +19,7 @@ const tabBarShadow = {
 };
 
 function AnimatedTabButton(props: BottomTabBarButtonProps) {
+  const { ref: _ref, style, children, onPressIn: propOnPressIn, onPressOut: propOnPressOut, ...rest } = props;
   const scale = useRef(new Animated.Value(1)).current;
   const onPressIn = () => {
     Animated.spring(scale, { toValue: 1.06, useNativeDriver: true, speed: 200 }).start();
@@ -28,19 +29,19 @@ function AnimatedTabButton(props: BottomTabBarButtonProps) {
   };
   return (
     <Pressable
-      {...props}
+      {...rest}
       onPressIn={(e) => {
         onPressIn();
-        props.onPressIn?.(e as any);
+        propOnPressIn?.(e);
       }}
       onPressOut={(e) => {
         onPressOut();
-        props.onPressOut?.(e as any);
+        propOnPressOut?.(e);
       }}
-      style={[{ flex: 1 }, props.style]}
+      style={[{ flex: 1 }, style]}
     >
       <Animated.View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}>
-        {props.children}
+        {children}
       </Animated.View>
     </Pressable>
   );

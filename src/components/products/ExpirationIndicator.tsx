@@ -1,8 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { Product } from '../../types/product.types';
+import { Product , ExpirationStatus } from '../../types/product.types';
 import { getDaysUntilExpiration, getExpirationStatus } from '../../utils/dateHelpers';
-import { ExpirationStatus } from '../../types/product.types';
 
 interface ExpirationIndicatorProps {
   product: Product;

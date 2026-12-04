@@ -10,7 +10,7 @@ interface ToastProps {
 }
 
 let toastId = 0;
-const toastQueue: Array<{ id: number; message: string; type: 'success' | 'error' | 'info' }> = [];
+const toastQueue: { id: number; message: string; type: 'success' | 'error' | 'info' }[] = [];
 let currentToast: ((toast: ToastProps) => void) | null = null;
 
 export const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -26,6 +26,28 @@ export const ToastContainer = () => {
   const [toast, setToast] = useState<ToastProps | null>(null);
   const fadeAnim = React.useRef(new Animated.Value(0)).current;
   const slideAnim = React.useRef(new Animated.Value(-100)).current;
+
+  const dismissToast = React.useCallback(() => {
+    Animated.parallel([
+      Animated.timing(fadeAnim, {
+        toValue: 0,
+        duration: 300,
+        useNativeDriver: true,
+      }),
+      Animated.timing(slideAnim, {
+        toValue: -100,
+        duration: 300,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      setToast(null);
+      toastQueue.shift();
+      if (toastQueue.length > 0 && currentToast) {
+        const next = toastQueue[0];
+        currentToast({ message: next.message, type: next.type, onDismiss: () => {} });
+      }
+    });
+  }, [fadeAnim, slideAnim]);
 
   useEffect(() => {
     currentToast = (toastProps: ToastProps) => {
@@ -50,29 +72,7 @@ export const ToastContainer = () => {
     return () => {
       currentToast = null;
     };
-  }, []);
-
-  const dismissToast = () => {
-    Animated.parallel([
-      Animated.timing(fadeAnim, {
-        toValue: 0,
-        duration: 300,
-        useNativeDriver: true,
-      }),
-      Animated.timing(slideAnim, {
-        toValue: -100,
-        duration: 300,
-        useNativeDriver: true,
-      }),
-    ]).start(() => {
-      setToast(null);
-      toastQueue.shift();
-      if (toastQueue.length > 0 && currentToast) {
-        const next = toastQueue[0];
-        currentToast({ message: next.message, type: next.type, onDismiss: () => {} });
-      }
-    });
-  };
+  }, [dismissToast, fadeAnim, slideAnim]);
 
   if (!toast) return null;
 

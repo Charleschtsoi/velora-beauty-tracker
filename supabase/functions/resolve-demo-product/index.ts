@@ -1,14 +1,29 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+// Supabase Edge Function: resolve-demo-product
+// Resolves curated demo products via exact barcode match or Gemini Vision + OCR cue scoring.
 
-const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  getClientIp,
+  jsonResponse,
+  optionsResponse,
+  sanitizeKnownFields,
+  SlidingWindowRateLimiter,
+  validateBarcode,
+  validateBase64Image,
+} from '../_shared/security.ts';
+import {
+  extractFieldsWithGemini,
+  FIELDS,
+  UpstreamGeminiError,
+  type AIFieldMap,
+} from '../_shared/gemini.ts';
+
+const GEMINI_API_KEY = Deno.env.get('GEMINI_API_KEY');
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
 const SERVICE_ROLE_KEY =
-  Deno.env.get("SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-const GEMINI_MODEL = "gemini-2.0-flash-lite";
-const MAX_IMAGE_SIZE_BYTES = 4 * 1024 * 1024; // 4MB
-const FIELDS = ["name", "brand", "category", "packagingColor", "expirationDate", "ingredients", "notes"] as const;
+  Deno.env.get('SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
-type FieldKey = typeof FIELDS[number];
+const rateLimiter = new SlidingWindowRateLimiter(20, 60_000); // 20 req / min per IP
 
 interface DemoProductRow {
   id: string;
@@ -30,61 +45,27 @@ interface DemoProductRow {
   sort_order: number;
 }
 
-interface AIFieldEntry {
-  value: string | null;
-  confidence: number | null;
-  source: string;
-}
-
-type AIFieldMap = Record<FieldKey, AIFieldEntry>;
-
 interface MatchResult {
   product: DemoProductRow | null;
   score: number;
   matchedCues: string[];
 }
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
-
-const supabase = SUPABASE_URL && SERVICE_ROLE_KEY
-  ? createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    })
-  : null;
-
-const PROMPT_TEMPLATE = (knownFieldsSummary: string) => `
-You are a diligent assistant extracting beauty product metadata. Use the provided label image and known fields.
-
-Known fields (JSON):
-${knownFieldsSummary}
-
-Return STRICT JSON with the following shape:
-{
-  "name": {"value": string | null, "confidence": number},
-  "brand": {"value": string | null, "confidence": number},
-  "category": {"value": string | null, "confidence": number},
-  "packagingColor": {"value": string | null, "confidence": number},
-  "expirationDate": {"value": string | null, "confidence": number, "format": "YYYY-MM-DD"},
-  "ingredients": {"value": string | null, "confidence": number},
-  "notes": {"value": string | null, "confidence": number}
-}
-
-- confidence MUST be between 0 and 1.
-- If a value is unknown, set value to null and confidence to 0.
-- packagingColor should be a short lowercase hyphenated description of the package appearance, e.g. "yellow-gold", "white-silver", "transparent-brown", "dark-red", "glass-pink", "matte-black".
-- Do not invent information.`;
+const supabase =
+  SUPABASE_URL && SERVICE_ROLE_KEY
+    ? createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+        },
+      })
+    : null;
 
 function normalize(value: string): string {
   return value
     .toLowerCase()
-    .replace(/[^a-z0-9+\s-]/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/[^a-z0-9+\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -120,61 +101,17 @@ function mapDemoProductRow(row: DemoProductRow) {
   };
 }
 
-function parseJsonFromContent(content: string): unknown {
-  const cleaned = content.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
-  const match = cleaned.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error("No JSON found in response");
-  return JSON.parse(match[0]);
-}
-
-function summariseKnownFields(knownFields: Record<string, unknown> | null): string {
-  if (!knownFields || Object.keys(knownFields).length === 0) {
-    return "None";
-  }
-  try {
-    return JSON.stringify(knownFields, null, 2);
-  } catch {
-    return "Provided but could not stringify";
-  }
-}
-
-function normaliseFieldEntry(entry: unknown): { value: string | null; confidence: number | null } {
-  if (entry == null) {
-    return { value: null, confidence: null };
-  }
-
-  if (typeof entry === "object" && "value" in entry) {
-    const typedEntry = entry as { value?: unknown; confidence?: unknown };
-    const rawValue = typedEntry.value;
-    const rawConfidence = typedEntry.confidence;
-    return {
-      value: typeof rawValue === "string" ? rawValue : rawValue == null ? null : String(rawValue),
-      confidence: typeof rawConfidence === "number"
-        ? rawConfidence
-        : typeof rawConfidence === "string"
-        ? Number.parseFloat(rawConfidence)
-        : null,
-    };
-  }
-
-  return {
-    value: typeof entry === "string" ? entry : String(entry),
-    confidence: null,
-  };
-}
-
 function buildHaystack(fields: Partial<AIFieldMap>): string {
   return normalize(
-    FIELDS
-      .map((key) => fields[key]?.value)
+    FIELDS.map((key) => fields[key]?.value)
       .filter(Boolean)
-      .join(" ")
+      .join(' '),
   );
 }
 
 function scoreColorHint(expectedColor: string, detectedColor: string | null | undefined) {
   const expected = normalize(expectedColor);
-  const detected = normalize(detectedColor ?? "");
+  const detected = normalize(detectedColor ?? '');
 
   if (!expected || !detected) {
     return { score: 0, cue: null as string | null };
@@ -199,7 +136,10 @@ function scoreColorHint(expectedColor: string, detectedColor: string | null | un
   return { score: 0, cue: null as string | null };
 }
 
-function scoreProductAgainstFields(product: DemoProductRow, fields: Partial<AIFieldMap>): MatchResult {
+function scoreProductAgainstFields(
+  product: DemoProductRow,
+  fields: Partial<AIFieldMap>,
+): MatchResult {
   const haystack = buildHaystack(fields);
   const detectedColor = fields.packagingColor?.value ?? null;
 
@@ -219,7 +159,7 @@ function scoreProductAgainstFields(product: DemoProductRow, fields: Partial<AIFi
   }
 
   const nameTokens = name
-    .split(" ")
+    .split(' ')
     .filter((token) => token.length >= 4)
     .slice(0, 3);
   const matchedNameTokens = nameTokens.filter((token) => haystack.includes(token));
@@ -259,31 +199,33 @@ function scoreProductAgainstFields(product: DemoProductRow, fields: Partial<AIFi
   };
 }
 
+const DEMO_PRODUCT_COLUMNS = `
+  id,
+  name,
+  brand,
+  category,
+  volume,
+  expiration_date,
+  production_date,
+  notes,
+  demo_photo_uri,
+  barcode,
+  primary_ocr_cues,
+  secondary_ocr_cues,
+  packaging_color,
+  ingredients_summary,
+  routine_advice,
+  enabled,
+  sort_order
+`;
+
 async function fetchEnabledDemoProducts(): Promise<DemoProductRow[]> {
   if (!supabase) return [];
   const { data, error } = await supabase
-    .from<DemoProductRow>("demo_products")
-    .select(`
-      id,
-      name,
-      brand,
-      category,
-      volume,
-      expiration_date,
-      production_date,
-      notes,
-      demo_photo_uri,
-      barcode,
-      primary_ocr_cues,
-      secondary_ocr_cues,
-      packaging_color,
-      ingredients_summary,
-      routine_advice,
-      enabled,
-      sort_order
-    `)
-    .eq("enabled", true)
-    .order("sort_order", { ascending: true });
+    .from<DemoProductRow>('demo_products')
+    .select(DEMO_PRODUCT_COLUMNS)
+    .eq('enabled', true)
+    .order('sort_order', { ascending: true });
 
   if (error || !data) {
     return [];
@@ -295,28 +237,10 @@ async function fetchEnabledDemoProducts(): Promise<DemoProductRow[]> {
 async function fetchDemoProductByBarcode(barcode: string): Promise<DemoProductRow | null> {
   if (!supabase) return null;
   const { data, error } = await supabase
-    .from<DemoProductRow>("demo_products")
-    .select(`
-      id,
-      name,
-      brand,
-      category,
-      volume,
-      expiration_date,
-      production_date,
-      notes,
-      demo_photo_uri,
-      barcode,
-      primary_ocr_cues,
-      secondary_ocr_cues,
-      packaging_color,
-      ingredients_summary,
-      routine_advice,
-      enabled,
-      sort_order
-    `)
-    .eq("barcode", barcode)
-    .eq("enabled", true)
+    .from<DemoProductRow>('demo_products')
+    .select(DEMO_PRODUCT_COLUMNS)
+    .eq('barcode', barcode)
+    .eq('enabled', true)
     .maybeSingle();
 
   if (error || !data) {
@@ -326,130 +250,83 @@ async function fetchDemoProductByBarcode(barcode: string): Promise<DemoProductRo
   return data;
 }
 
-async function analyzeImage(
-  imageBase64: string,
-  knownFields: Record<string, unknown> | null,
-): Promise<AIFieldMap> {
-  if (!GEMINI_API_KEY) {
-    throw new Error("AI service not configured");
-  }
-
-  const rawBase64 = imageBase64.includes(",") ? imageBase64.split(",")[1]! : imageBase64;
-  const sizeBytes = (rawBase64.length * 3) / 4;
-  if (sizeBytes > MAX_IMAGE_SIZE_BYTES) {
-    throw new Error("Image too large");
-  }
-
-  const prompt = PROMPT_TEMPLATE(summariseKnownFields(knownFields));
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              {
-                inlineData: {
-                  mimeType: "image/jpeg",
-                  data: rawBase64,
-                },
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          maxOutputTokens: 1024,
-        },
-      }),
-    },
-  );
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    const msg = (err as { error?: { message?: string } })?.error?.message ?? res.statusText;
-    throw new Error(`AI service error: ${msg}`);
-  }
-
-  const data = await res.json();
-  const content = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
-  const raw = parseJsonFromContent(content);
-
-  if (typeof raw !== "object" || raw === null) {
-    throw new Error("Model response was not an object");
-  }
-
-  return FIELDS.reduce((acc, field) => {
-    const { value, confidence } = normaliseFieldEntry((raw as Record<string, unknown>)[field]);
-    acc[field] = {
-      value: value ?? null,
-      confidence: confidence ?? null,
-      source: "ai",
-    };
-    return acc;
-  }, {} as AIFieldMap);
-}
-
 Deno.serve(async (req: Request): Promise<Response> => {
-  if (req.method === "OPTIONS") {
-    return new Response(null, { headers: corsHeaders });
+  if (req.method === 'OPTIONS') {
+    return optionsResponse();
   }
 
   const start = Date.now();
 
   try {
-    if (req.method !== "POST") {
-      return new Response(
-        JSON.stringify({ success: false, error: "Method not allowed" }),
-        { status: 405, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    if (req.method !== 'POST') {
+      return jsonResponse({ success: false, error: 'Method not allowed' }, 405);
+    }
+
+    const limit = rateLimiter.check(getClientIp(req));
+    if (!limit.allowed) {
+      return jsonResponse(
+        {
+          success: false,
+          error: 'Too many requests. Please wait a moment and try again.',
+          telemetry: { latencyMs: Date.now() - start },
+        },
+        429,
+        { 'Retry-After': String(limit.retryAfterSeconds) },
       );
     }
 
     const body = await req.json().catch(() => null);
-    const barcode = body?.barcode?.toString().trim() || null;
-    const imageBase64 = body?.imageBase64 ?? body?.image ?? null;
-    const knownFields =
-      body?.knownFields && typeof body.knownFields === "object" ? body.knownFields : null;
+    if (!body || typeof body !== 'object') {
+      return jsonResponse({ success: false, error: 'Invalid JSON request body' }, 400);
+    }
 
-    if (barcode) {
-      const exactMatch = await fetchDemoProductByBarcode(barcode);
-      if (exactMatch) {
-        return new Response(
-          JSON.stringify({
+    const payload = body as Record<string, unknown>;
+    const knownFields = sanitizeKnownFields(payload.knownFields);
+
+    if (payload.barcode != null && String(payload.barcode).trim() !== '') {
+      const barcodeCheck = validateBarcode(payload.barcode);
+      if (barcodeCheck.ok) {
+        const exactMatch = await fetchDemoProductByBarcode(barcodeCheck.barcode);
+        if (exactMatch) {
+          return jsonResponse({
             success: true,
             matched: true,
             confidence: 1,
             product: mapDemoProductRow(exactMatch),
-            matchedCues: [barcode],
+            matchedCues: [barcodeCheck.barcode],
             extractedFields: null,
             candidates: [],
             telemetry: {
               latencyMs: Date.now() - start,
-              knownFieldsProvided: !!knownFields,
-              matchSource: "barcode",
+              knownFieldsProvided: knownFields !== null,
+              matchSource: 'barcode',
             },
-          }),
-          { headers: { ...corsHeaders, "Content-Type": "application/json" } },
-        );
+          });
+        }
       }
     }
 
-    if (!imageBase64 || typeof imageBase64 !== "string") {
-      return new Response(
-        JSON.stringify({ success: false, error: "Missing imageBase64 in request body" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-      );
+    if (!GEMINI_API_KEY) {
+      return jsonResponse({ success: false, error: 'AI service not configured' }, 500);
+    }
+
+    const imageCheck = validateBase64Image(payload.imageBase64 ?? payload.image);
+    if (!imageCheck.ok) {
+      return jsonResponse({ success: false, error: imageCheck.error }, imageCheck.status);
     }
 
     const products = await fetchEnabledDemoProducts();
     if (products.length === 0) {
-      throw new Error("No demo products configured");
+      return jsonResponse({ success: false, error: 'No demo products configured' }, 500);
     }
 
-    const extractedFields = await analyzeImage(imageBase64, knownFields);
+    const extractedFields = await extractFieldsWithGemini({
+      apiKey: GEMINI_API_KEY,
+      rawBase64: imageCheck.rawBase64,
+      mimeType: imageCheck.mimeType,
+      knownFields,
+    });
+
     const ranked = products
       .map((product) => scoreProductAgainstFields(product, extractedFields))
       .filter((result) => result.product)
@@ -458,42 +335,46 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const best = ranked[0];
     const runnerUp = ranked[1];
     const matched =
-      !!best?.product &&
-      best.score >= 10 &&
-      (!runnerUp || best.score - runnerUp.score >= 3);
+      !!best?.product && best.score >= 10 && (!runnerUp || best.score - runnerUp.score >= 3);
 
-    return new Response(
-      JSON.stringify({
-        success: true,
-        matched,
-        confidence: best?.score ?? 0,
-        product: matched && best?.product ? mapDemoProductRow(best.product) : null,
-        matchedCues: matched ? best.matchedCues : [],
-        extractedFields,
-        candidates: ranked
-          .slice(0, 3)
-          .map((result) => result.product)
-          .filter(Boolean)
-          .map((product) => mapDemoProductRow(product as DemoProductRow)),
-        telemetry: {
-          latencyMs: Date.now() - start,
-          knownFieldsProvided: !!knownFields,
-          matchSource: matched ? "ocr-hints" : "candidate-list",
-        },
-      }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } },
-    );
+    return jsonResponse({
+      success: true,
+      matched,
+      confidence: best?.score ?? 0,
+      product: matched && best?.product ? mapDemoProductRow(best.product) : null,
+      matchedCues: matched ? best.matchedCues : [],
+      extractedFields,
+      candidates: ranked
+        .slice(0, 3)
+        .map((result) => result.product)
+        .filter(Boolean)
+        .map((product) => mapDemoProductRow(product as DemoProductRow)),
+      telemetry: {
+        latencyMs: Date.now() - start,
+        knownFieldsProvided: knownFields !== null,
+        matchSource: matched ? 'ocr-hints' : 'candidate-list',
+      },
+    });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unexpected error";
-    return new Response(
-      JSON.stringify({
+    if (error instanceof UpstreamGeminiError) {
+      return jsonResponse(
+        {
+          success: false,
+          error: error.message,
+          telemetry: { latencyMs: Date.now() - start },
+        },
+        error.status,
+      );
+    }
+
+    const message = error instanceof Error ? error.message : 'Unexpected error';
+    return jsonResponse(
+      {
         success: false,
         error: message,
-        telemetry: {
-          latencyMs: Date.now() - start,
-        },
-      }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        telemetry: { latencyMs: Date.now() - start },
+      },
+      500,
     );
   }
 });

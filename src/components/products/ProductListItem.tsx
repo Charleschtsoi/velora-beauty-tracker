@@ -1,9 +1,8 @@
 import React, { useRef, useEffect } from 'react';
 import { View, Text, Image, TouchableOpacity, StyleSheet, Animated } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Product, ProductCategory } from '../../types/product.types';
+import { Product, ProductCategory , ExpirationStatus } from '../../types/product.types';
 import { getExpirationStatus, formatDate, getDaysUntilExpiration } from '../../utils/dateHelpers';
-import { ExpirationStatus } from '../../types/product.types';
 import { colors, spacing, radius, shadow, typography } from '../../theme';
 
 const CATEGORY_LABELS: Record<ProductCategory, string> = {

@@ -6,7 +6,7 @@ import {
   fieldNeedsReview,
   getConfidenceBand,
   LOW_CONFIDENCE_THRESHOLD,
-} from './fieldConfidence.ts';
+} from './fieldConfidence';
 
 describe('getConfidenceBand', () => {
   it('maps null/undefined to unknown', () => {

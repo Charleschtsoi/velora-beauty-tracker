@@ -1,12 +1,12 @@
 /**
  * Headless Playwright walkthrough for Add Product review polish (web).
- * Saves screenshots under /opt/cursor/artifacts/.
+ * Saves screenshots and video under artifacts/web-demo/ (override with DEMO_OUT_DIR).
  */
 import { chromium } from 'playwright';
 import path from 'node:path';
 import fs from 'node:fs';
 
-const OUT = '/opt/cursor/artifacts';
+const OUT = process.env.DEMO_OUT_DIR ? path.resolve(process.env.DEMO_OUT_DIR) : path.resolve('artifacts/web-demo');
 fs.mkdirSync(OUT, { recursive: true });
 
 const browser = await chromium.launch({ headless: true });

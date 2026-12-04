@@ -11,9 +11,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useProducts } from '../context/ProductContext';
-import { ProductCategory } from '../types/product.types';
+import { ProductCategory , ExpirationStatus } from '../types/product.types';
 import { getExpirationStatus } from '../utils/dateHelpers';
-import { ExpirationStatus } from '../types/product.types';
 import ProductCard from '../components/products/ProductCard';
 import EmptyState from '../components/common/EmptyState';
 import { typography } from '../theme';
@@ -149,7 +148,6 @@ export default function CategoriesScreen() {
         <View style={styles.categoryGrid}>
           {Object.values(ProductCategory).map((category) => {
             const config = categoryConfig[category];
-            const categoryProducts = productsByCategory[category];
             const stats = categoryStats[category];
 
             return (

@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   toUserFacingAiError,
+  toUserFacingLookupError,
   toUserFacingSaveError,
   userFacingErrorCopy,
-} from './userFacingErrors.ts';
+} from './userFacingErrors';
 
 describe('toUserFacingAiError', () => {
   it('hides Edge status/response blobs', () => {
@@ -25,6 +26,22 @@ describe('toUserFacingAiError', () => {
     assert.equal(
       toUserFacingAiError('Analysis failed'),
       'Analysis failed',
+    );
+  });
+});
+
+describe('toUserFacingLookupError', () => {
+  it('hides raw Edge status blobs on barcode lookup failures', () => {
+    assert.equal(
+      toUserFacingLookupError('status 502 | Edge Function error | response: {}'),
+      userFacingErrorCopy.barcodeLookupUnavailable,
+    );
+  });
+
+  it('keeps short friendly messages', () => {
+    assert.equal(
+      toUserFacingLookupError('Invalid barcode format'),
+      'Invalid barcode format',
     );
   });
 });

@@ -13,5 +13,13 @@
   "include": [
     "**/*.ts",
     "**/*.tsx"
+  ],
+  "exclude": [
+    "node_modules",
+    "supabase",
+    "dist",
+    "web-build",
+    "e2e",
+    "playwright.config.ts"
   ]
 }

@@ -39,7 +39,12 @@ export async function imageUriToBase64(uri: string): Promise<string> {
   const base64 = await FileSystem.readAsStringAsync(uri, {
     encoding: 'base64' as FileSystem.EncodingType,
   });
-  const mimeType = uri.endsWith('.png') ? 'image/png' : 'image/jpeg';
+  const lower = uri.toLowerCase();
+  const mimeType = lower.endsWith('.png')
+    ? 'image/png'
+    : lower.endsWith('.webp')
+      ? 'image/webp'
+      : 'image/jpeg';
   return `data:${mimeType};base64,${base64}`;
 }
 

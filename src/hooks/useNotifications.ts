@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import { useProducts } from '../context/ProductContext';
 import { getDaysUntilExpiration } from '../utils/dateHelpers';
-import { Product } from '../types/product.types';
 
 /**
  * Custom hook for notification-related functionality

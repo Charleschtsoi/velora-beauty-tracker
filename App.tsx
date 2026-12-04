@@ -23,14 +23,18 @@ function navigateToProduct(productId: string) {
   }
 }
 
-// Show notifications when app is in foreground
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
+// Show notifications when app is in foreground (native only)
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowAlert: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+}
 
 export default function App() {
   return (
@@ -42,36 +46,13 @@ export default function App() {
   );
 }
 
-function AppRoot() {
-  const { loading: authLoading } = useAuth();
-  const [fontsLoaded] = useFonts({
-    CormorantGaramond_400Regular,
-  });
-
-  const [hasSeenWelcome, setHasSeenWelcome] = useState<boolean | null>(null);
-  /** In demo mode, welcome is shown every launch; this tracks "dismissed this session" so we can show main app after Get started. */
-  const [demoWelcomeDismissed, setDemoWelcomeDismissed] = useState(false);
+function NativeNotificationTapHandler({ appReady }: { appReady: boolean }) {
   const lastResponseHandled = useRef<string | null>(null);
-  const lastNotificationResponse = Platform.OS !== 'web' ? Notifications.useLastNotificationResponse() : null;
-
-  useEffect(() => {
-    settingsStorage.getHasSeenWelcome().then(setHasSeenWelcome);
-  }, []);
-
-  const handleWelcomeComplete = () => {
-    if (DEMO_MODE) {
-      setDemoWelcomeDismissed(true);
-    } else {
-      settingsStorage.setHasSeenWelcome();
-      setHasSeenWelcome(true);
-    }
-  };
-
-  const appReady = (DEMO_MODE && demoWelcomeDismissed) || (!DEMO_MODE && hasSeenWelcome === true);
+  const lastNotificationResponse = Notifications.useLastNotificationResponse();
 
   // Handle notification tap (foreground/background)
   useEffect(() => {
-    if (!appReady || Platform.OS === 'web') return;
+    if (!appReady) return;
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
       const productId = response.notification.request.content.data?.productId as string | undefined;
       if (productId) navigateToProduct(productId);
@@ -91,6 +72,34 @@ function AppRoot() {
     lastResponseHandled.current = key;
     setTimeout(() => navigateToProduct(productId), 300);
   }, [appReady, lastNotificationResponse]);
+
+  return null;
+}
+
+function AppRoot() {
+  const { loading: authLoading } = useAuth();
+  const [fontsLoaded] = useFonts({
+    CormorantGaramond_400Regular,
+  });
+
+  const [hasSeenWelcome, setHasSeenWelcome] = useState<boolean | null>(null);
+  /** In demo mode, welcome is shown every launch; this tracks "dismissed this session" so we can show main app after Get started. */
+  const [demoWelcomeDismissed, setDemoWelcomeDismissed] = useState(false);
+
+  useEffect(() => {
+    settingsStorage.getHasSeenWelcome().then(setHasSeenWelcome);
+  }, []);
+
+  const handleWelcomeComplete = () => {
+    if (DEMO_MODE) {
+      setDemoWelcomeDismissed(true);
+    } else {
+      settingsStorage.setHasSeenWelcome();
+      setHasSeenWelcome(true);
+    }
+  };
+
+  const appReady = (DEMO_MODE && demoWelcomeDismissed) || (!DEMO_MODE && hasSeenWelcome === true);
 
   if (!fontsLoaded || hasSeenWelcome === null || authLoading) {
     return (
@@ -114,6 +123,7 @@ function AppRoot() {
   return (
     <SafeAreaProvider>
       <ProductProvider>
+        {Platform.OS !== 'web' && <NativeNotificationTapHandler appReady={appReady} />}
         <NavigationContainer ref={navigationRef}>
           <StatusBar style="dark" />
           <AppNavigator />

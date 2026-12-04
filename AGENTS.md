@@ -1,21 +1,16 @@
 # AGENTS.md
 
-## Cursor Cloud specific instructions
+## Cloud / Headless Development Instructions
 
-Velora is an Expo / React Native (TypeScript) mobile app. There is no lint, test, or
-build script defined in `package.json` — the dev workflow is the Expo dev server
-(`npm start`, or per-platform `npm run ios|android|web`). Standard run commands live in
-`README.md`; environment variables are documented in `ENV_SETUP.md` / `.env.example`.
+Velora is an Expo / React Native (TypeScript) mobile & web app. Verification scripts in
+`package.json`: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build:web`, and
+`npm run test:e2e`. Environment setup is documented in `docs/DEPLOYMENT.md` / `.env.example`.
 
-### Running in the headless cloud VM (web target)
-- There is no iOS/Android simulator or physical device available in the cloud VM, so the
-  only way to actually render and interact with the app here is the **web target**:
-  `npx expo start --web --port 8081`. Then open `http://localhost:8081` in Chrome.
-- Web runtime deps (`react-dom`, `react-native-web`, `@expo/metro-runtime`) are in
-  `package.json` and are installed by the update script (`npm install`).
-- `npm start` runs `node scripts/expo-connection-diagnostic.js` first (it only writes a
-  diagnostic log to the gitignored `.cursor/debug.log` and is a no-op for functionality).
-  For web you can skip it and call `npx expo start --web` directly.
+### Running in a headless cloud VM (web target)
+- There is no iOS/Android simulator or physical device available in headless Linux VMs, so
+  use the **web target**: `npx expo start --web --port 8081` (or `npm run web`).
+- Web runtime deps (`react-dom`, `react-native-web`, `@expo/metro-runtime`) are installed
+  via `npm install` / `npm ci`.
 - After adding/removing a `*.web.tsx` platform override or changing platform-resolved
   files, restart Metro with `--clear` so the new platform extension is picked up.
 
@@ -30,15 +25,9 @@ changing native (iOS/Android) behavior:
 
 ### Backend / scanning (optional)
 - The client talks only to Supabase via `EXPO_PUBLIC_SUPABASE_URL` / `EXPO_PUBLIC_SUPABASE_ANON_KEY`.
-  Working fallbacks are hardcoded in `src/services/supabase.ts`, so the app boots without a
-  `.env.local`.
-- Core inventory (add/edit/list, expiry status) is fully local (AsyncStorage), so it works
-  offline with no backend. Barcode/AI scan features require the deployed Supabase Edge
-  Functions + a `GEMINI_API_KEY` secret (see `ENV_SETUP.md`); these are optional for basic dev.
-
-### Known caveats
-- `npx tsc --noEmit` reports pre-existing type errors (Deno globals in `supabase/functions/*`
-  and some `ProductCategory` mismatches in `src/services/productService.ts`). These exist on
-  `main` and are not part of the dev run path — the project does not run `tsc` as a gate.
-- Camera-based scan flows cannot be exercised on web (no camera); use the "Add manually"
-  path to add products.
+  The app boots offline without a `.env.local` in guest mode.
+- Core inventory (add/edit/list, expiry status) is fully local (`AsyncStorage`).
+- Barcode/AI scan features require deployed Supabase Edge Functions + a `GEMINI_API_KEY`
+  secret (see `docs/DEPLOYMENT.md`).
+- Camera-based scan flows cannot be exercised on web (no camera); use **Manual entry** or
+  the 1-click **Sample AI Review** / **Sample Barcode Prefill** buttons on the Scan screen.

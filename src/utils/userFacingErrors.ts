@@ -11,6 +11,9 @@ const AI_SERVICE_UNAVAILABLE =
 
 const GENERIC_SAVE_FAILURE = 'Could not save product. Please try again.';
 
+const BARCODE_LOOKUP_UNAVAILABLE =
+  'Barcode lookup is temporarily unavailable. You can still enter the product details manually.';
+
 function extractMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === 'string') return error;
@@ -58,6 +61,15 @@ export function toUserFacingAiError(error: unknown): string {
   return AI_LABEL_FAILURE;
 }
 
+/** Sanitize errors from lookup-product barcode lookups. */
+export function toUserFacingLookupError(error: unknown): string {
+  const message = extractMessage(error).trim();
+  if (!message) return BARCODE_LOOKUP_UNAVAILABLE;
+  if (looksLikeEdgeOrTransportNoise(message)) return BARCODE_LOOKUP_UNAVAILABLE;
+  if (message.length > 120) return BARCODE_LOOKUP_UNAVAILABLE;
+  return message;
+}
+
 /** Sanitize save / persistence errors shown on the review form. */
 export function toUserFacingSaveError(error: unknown): string {
   const message = extractMessage(error).trim();
@@ -70,5 +82,6 @@ export function toUserFacingSaveError(error: unknown): string {
 export const userFacingErrorCopy = {
   aiLabelFailure: AI_LABEL_FAILURE,
   aiServiceUnavailable: AI_SERVICE_UNAVAILABLE,
+  barcodeLookupUnavailable: BARCODE_LOOKUP_UNAVAILABLE,
   genericSaveFailure: GENERIC_SAVE_FAILURE,
 } as const;

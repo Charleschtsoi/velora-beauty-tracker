@@ -32,45 +32,13 @@ import {
 } from '../utils/fieldConfidence';
 import { parsePriceInput, validateAddProductForm } from '../utils/addProductValidation';
 import { toUserFacingSaveError } from '../utils/userFacingErrors';
+import {
+  mapAICategoryToEnum,
+  PRODUCT_CATEGORY_OPTIONS,
+} from '../utils/productCategoryMapper';
+import { ReviewSummaryBanner } from '../components/products/ReviewSummaryBanner';
 
 type AddProductRouteProp = RouteProp<RootStackParamList, 'AddProduct'>;
-
-// Helper function to map AI category to ProductCategory enum
-const mapAICategoryToEnum = (aiCategory?: string): ProductCategory => {
-  if (!aiCategory) return ProductCategory.SKINCARE;
-
-  const normalized = aiCategory.toLowerCase().trim();
-  switch (normalized) {
-    case 'skincare':
-      return ProductCategory.SKINCARE;
-    case 'makeup':
-      return ProductCategory.MAKEUP;
-    case 'haircare':
-    case 'hair care':
-      return ProductCategory.HAIRCARE;
-    case 'fragrance':
-      return ProductCategory.FRAGRANCE;
-    case 'bodycare':
-    case 'body care':
-      return ProductCategory.BODYCARE;
-    case 'nailcare':
-    case 'nail care':
-      return ProductCategory.NAILCARE;
-    default:
-      return ProductCategory.OTHER;
-  }
-};
-
-// Category options
-const categoryOptions = [
-  { label: 'Skincare', value: ProductCategory.SKINCARE },
-  { label: 'Makeup', value: ProductCategory.MAKEUP },
-  { label: 'Haircare', value: ProductCategory.HAIRCARE },
-  { label: 'Fragrance', value: ProductCategory.FRAGRANCE },
-  { label: 'Bodycare', value: ProductCategory.BODYCARE },
-  { label: 'Nailcare', value: ProductCategory.NAILCARE },
-  { label: 'Other', value: ProductCategory.OTHER },
-];
 
 type FieldSourceInfo = { source: string; confidence: number | null } | null;
 
@@ -389,7 +357,7 @@ export default function AddProductScreen() {
         {/* Value copy: set expectation for reminders */}
         <View style={styles.reminderBanner}>
           <Text style={styles.reminderBannerText}>
-            We'll remind you before it expires.
+            We&apos;ll remind you before it expires.
           </Text>
         </View>
 
@@ -411,33 +379,7 @@ export default function AddProductScreen() {
         )}
 
         {/* Honest review summary for scan / AI prefills */}
-        {reviewSummary && (
-          <View
-            style={[
-              styles.reviewSummary,
-              reviewSummary.needsReviewCount > 0 || reviewSummary.missingCritical.length > 0
-                ? styles.reviewSummaryCaution
-                : styles.reviewSummaryCalm,
-            ]}
-            testID="review-summary"
-          >
-            <Ionicons
-              name={reviewSummary.needsReviewCount > 0 ? 'alert-circle' : 'checkmark-circle'}
-              size={22}
-              color={reviewSummary.needsReviewCount > 0 ? '#b45309' : '#047857'}
-            />
-            <View style={styles.reviewSummaryCopy}>
-              <Text style={styles.reviewSummaryHeadline}>{reviewSummary.headline}</Text>
-              <Text style={styles.reviewSummaryDetail}>{reviewSummary.detail}</Text>
-              <Text style={styles.reviewSummaryMeta}>
-                {reviewSummary.filledCount} pre-filled
-                {reviewSummary.needsReviewCount > 0
-                  ? ` · ${reviewSummary.needsReviewCount} to double-check`
-                  : ''}
-              </Text>
-            </View>
-          </View>
-        )}
+        {reviewSummary && <ReviewSummaryBanner summary={reviewSummary} />}
 
         {/* Barcode Data Indicator */}
         {route.params?.upcData && !reviewSummary && (
@@ -531,7 +473,7 @@ export default function AddProductScreen() {
         {/* Category */}
         <DropdownSelect
           label="Category"
-          options={categoryOptions}
+          options={PRODUCT_CATEGORY_OPTIONS}
           value={category}
           onValueChange={(value) => {
             setCategory(value as ProductCategory);
@@ -584,7 +526,7 @@ export default function AddProductScreen() {
             uncertain={isUncertain('expirationDate')}
             testID="expiration-date-picker"
           />
-          <Text style={styles.expiryHelper}>We'll remind you 1 day before.</Text>
+          <Text style={styles.expiryHelper}>We&apos;ll remind you 1 day before.</Text>
           {renderSourceTag('expirationDate')}
           {errors.expirationDate && (
             <Text style={styles.errorText}>{errors.expirationDate}</Text>
@@ -767,43 +709,6 @@ const styles = StyleSheet.create({
   },
   scanNotFoundDismiss: {
     padding: 4,
-  },
-  reviewSummary: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    marginBottom: 16,
-    borderWidth: 1,
-  },
-  reviewSummaryCaution: {
-    backgroundColor: '#fffbeb',
-    borderColor: '#f59e0b',
-  },
-  reviewSummaryCalm: {
-    backgroundColor: '#ecfdf5',
-    borderColor: '#6ee7b7',
-  },
-  reviewSummaryCopy: {
-    flex: 1,
-    gap: 4,
-  },
-  reviewSummaryHeadline: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#1f2937',
-  },
-  reviewSummaryDetail: {
-    fontSize: 13,
-    color: '#4b5563',
-    lineHeight: 18,
-  },
-  reviewSummaryMeta: {
-    fontSize: 12,
-    color: '#6b7280',
-    marginTop: 2,
   },
   expiryHelper: {
     fontSize: 13,

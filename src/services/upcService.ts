@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { toUserFacingLookupError } from '../utils/userFacingErrors';
 
 export interface BarcodeLookupField {
   value: string | null;
@@ -17,32 +18,33 @@ export type BarcodeLookupResult = {
 const EDGE_FUNCTION_NAME = 'lookup-product';
 
 export async function lookupProductByBarcode(barcode: string): Promise<BarcodeLookupResult> {
-  const { data, error } = await supabase.functions.invoke<BarcodeLookupResult>(EDGE_FUNCTION_NAME, {
-    body: { barcode },
-  });
+  try {
+    const { data, error } = await supabase.functions.invoke<BarcodeLookupResult>(EDGE_FUNCTION_NAME, {
+      body: { barcode },
+    });
 
-  if (error) {
-    const status = (error as any)?.status;
-    const responseText = (error as any)?.context?.response;
-    const messageParts = [
-      status ? `status ${status}` : null,
-      error.message || 'Lookup function error',
-      responseText ?? null,
-    ].filter(Boolean);
+    if (error) {
+      return {
+        success: false,
+        error: toUserFacingLookupError(error),
+        fromCache: false,
+      };
+    }
+
+    if (!data) {
+      return {
+        success: false,
+        error: toUserFacingLookupError('No response from lookup-product function'),
+        fromCache: false,
+      };
+    }
+
+    return data;
+  } catch (err: unknown) {
     return {
       success: false,
-      error: messageParts.join(' | '),
+      error: toUserFacingLookupError(err),
       fromCache: false,
     };
   }
-
-  if (!data) {
-    return {
-      success: false,
-      error: 'No response from lookup-product function',
-      fromCache: false,
-    };
-  }
-
-  return data;
 }

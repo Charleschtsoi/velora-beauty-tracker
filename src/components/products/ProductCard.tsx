@@ -1,8 +1,7 @@
 import React, { useRef, useEffect } from 'react';
 import { View, Text, Image, TouchableOpacity, StyleSheet, Animated } from 'react-native';
-import { Product } from '../../types/product.types';
+import { Product , ExpirationStatus } from '../../types/product.types';
 import { getExpirationStatus, formatDate } from '../../utils/dateHelpers';
-import { ExpirationStatus } from '../../types/product.types';
 import { colors, spacing, radius, shadow, typography } from '../../theme';
 
 interface ProductCardProps {

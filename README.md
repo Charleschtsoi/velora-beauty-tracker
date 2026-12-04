@@ -1,9 +1,23 @@
 # Velora
 
-**Beauty shelf tracker with honest AI intake.**  
-Scan a barcode or label photo → review suggested fields (with confidence) → save → get expiry reminders.
+[![CI](https://github.com/Charleschtsoi/velora-beauty-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/Charleschtsoi/velora-beauty-tracker/actions/workflows/ci.yml)
+![Expo SDK 54](https://img.shields.io/badge/Expo-SDK_54-000020?logo=expo&logoColor=white)
+![React Native](https://img.shields.io/badge/React_Native-0.81-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-Edge_Functions_+_RLS-3FCF8E?logo=supabase&logoColor=black)
+![Playwright](https://img.shields.io/badge/Playwright-E2E-2EAD33?logo=playwright&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
-Built with React Native / Expo. Suitable as a portfolio case study for AI-assisted product workflows (human review before save — not silent autopilot).
+**Beauty shelf tracker with honest, human-in-the-loop AI intake.**  
+Scan a barcode or label photo → review suggested fields with explicit confidence bands → save → receive expiry reminders.
+
+Built with **React Native + Expo SDK 54 (TypeScript)** and **Supabase Edge Functions**. Designed as an engineering case study for safe AI-assisted mobile workflows — showing uncertainty clearly instead of silently saving model guesses.
+
+> **Scope note:** Velora tracks cosmetic shelf dates and expiry reminders. It does **not** provide medical or dermatological advice, and makes no fabricated production user metrics claims.
+
+---
+
+## Product Preview
 
 <p align="center">
   <img src="docs/screenshots/01-home.png" alt="Velora home — shelf care overview" width="260" />
@@ -16,105 +30,95 @@ Built with React Native / Expo. Suitable as a portfolio case study for AI-assist
 <p align="center"><sub>
 <strong>Home</strong> · shelf status at a glance &nbsp;|&nbsp;
 <strong>Review</strong> · AI suggestions with confidence &nbsp;|&nbsp;
-<strong>Detail</strong> · saved item + expiry status
+<strong>Detail</strong> · saved item + expiry countdown
 </sub></p>
 
-## What it is (10 seconds)
+---
 
-| | |
-|---|---|
-| **Problem** | Beauty products expire; people lose track of open dates and batch expiry. |
-| **Product** | Mobile inventory for skincare / makeup / fragrance with reminders. |
-| **AI role** | Optional label-photo extraction and barcode lookup that **pre-fill** a form — the user confirms uncertain fields before save. |
-| **Not** | Skin diagnosis, medical advice, or a production SaaS claim with user metrics. |
+## Architecture Overview
 
-## Product screens
-
-| Screen | What you see |
-|--------|----------------|
-| **Home** | Care summary, add CTA, shelf counts (use soon / past date / total). |
-| **Add Product (review)** | Prefill from scan/AI, review banner, High / Medium / Low confidence tags, amber “double-check” fields, validation before save. |
-| **Product Detail** | Saved record with SAFE / expiring / expired status and countdown. |
-
-Screenshots above were captured from the Expo **web** target in development (camera unavailable on web; AI review shown via a marked fixture path — see [`docs/WORKSHOP_DEMO.md`](docs/WORKSHOP_DEMO.md)).
-
-## Core flow
-
-```text
-Barcode lookup  ─┐
-                 ├─→  Add Product (review / correct)  →  Save  →  Detail + reminders
-AI label photo  ─┘
-Manual entry    ─┘
+```mermaid
+flowchart LR
+    C[Mobile & Web Client<br/>Expo SDK 54 · TypeScript] -->|Guest Offline| AS[(AsyncStorage)]
+    C -->|Reminders| LN[expo-notifications]
+    C -->|Optional Cloud Sync| DB[(Supabase Postgres + RLS)]
+    C -->|Barcode| EF1[Edge: lookup-product<br/>Rate Limit + Regex + Cache]
+    C -->|Label Photo + Hints| EF2[Edge: analyze-product-image<br/>Rate Limit + Magic Bytes + Guard]
+    EF1 <-->|7-Day Cache| DB
+    EF1 -->|Cache Miss| OFF[Open Food Facts API]
+    EF2 -->|x-goog-api-key header| GEM[Gemini Vision API]
 ```
 
-- **Barcode** → Supabase Edge Function `lookup-product` (cache / Open Food Facts / demo catalog)
-- **AI photo** → Edge Function `analyze-product-image` (Gemini server-side; no model key in the client)
-- **Review** → confidence labels, missing critical fields called out, user edits before save
-- **Storage** → guest: AsyncStorage; signed-in: optional Supabase `products`
+### Engineering Highlights
+- **Zero AI keys in client:** `GEMINI_API_KEY` stays server-side in Supabase Edge Functions and is transmitted via the `x-goog-api-key` HTTP header (never in URL query params).
+- **Hardened Edge Functions (`supabase/functions/_shared/`):** Magic-byte image verification (`JPEG`/`PNG`/`WEBP`, `≤ 4 MB`), `knownFields` allowlist + length capping against prompt injection, barcode regex validation, per-IP sliding-window rate limits, and `AbortSignal.timeout` on upstream calls.
+- **Row Level Security (`supabase/migrations/`):** Per-user RLS on `products`, service-role-only access on `product_cache`, and read-only public access on enabled `demo_products`.
+- **Honest AI Review UX:** Confidence banding (`High` / `Medium` / `Low` / `Unknown`), amber highlight on uncertain fields, one-time prefill application so manual edits are never clobbered, and sanitized user-facing errors.
+- **Offline-First + Web Target:** Works locally via `AsyncStorage` without any backend setup, plus web platform shims (`DatePickerField.web.tsx`, notification guards) for instant browser demos and Playwright E2E testing.
 
-## Tech stack
+Read the full deep dives in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
-- React Native + Expo SDK 54 · TypeScript · React Navigation
-- Supabase (Edge Functions + optional Postgres)
-- NativeWind / Tailwind
-- Local notifications for expiry reminders (native; skipped on web)
+---
 
-## Getting started
+## Try the 1-Click Sample Demo (No Camera or API Key Needed)
 
-**Requirements:** Node.js 20.19+ (or newer LTS), npm. Expo Go for physical devices.
+1. Install and launch the web target:
+   ```bash
+   npm install
+   npm run web
+   ```
+2. Open the local URL printed by Expo (default `http://localhost:8081`) and click through the Welcome screen.
+3. Tap **Scan product** → on the camera fallback screen, click either:
+   - **Try Sample AI Review (mixed confidence)** — demonstrates amber uncertain fields, missing expiry callout, and form validation.
+   - **Try Sample Barcode Prefill (high confidence)** — demonstrates calm confirmation review.
+4. Fill in an expiration date and tap **Save Product** to inspect the saved **SAFE** item detail and persistent inventory.
+
+Both sample buttons use deterministic local fixtures (`src/utils/addProductFixtures.ts`), clearly labeled as offline fixtures rather than live Gemini calls.
+
+---
+
+## Tech Stack
+
+- **Mobile & Web:** React Native 0.81, Expo SDK 54, TypeScript (strict), React Navigation 7, NativeWind
+- **Storage & Backend:** AsyncStorage (offline guest), Supabase Auth, Postgres with Row Level Security, Supabase Edge Functions (Deno)
+- **AI & Catalog:** Gemini Vision (`gemini-2.0-flash-lite` server-side), Open Food Facts API with 7-day Postgres cache
+- **Quality & CI:** TypeScript `tsc --noEmit`, ESLint (`eslint-config-expo`), Node test runner (`tsx --test`), Playwright E2E, GitHub Actions CI
+
+---
+
+## Quick Start & Commands
+
+**Requirements:** Node.js 20.19+ (or Node 22 LTS) and npm.
 
 ```bash
 git clone https://github.com/Charleschtsoi/velora-beauty-tracker.git
 cd velora-beauty-tracker
 npm install
+cp .env.example .env.local   # Optional: app runs offline in guest mode without secrets
 ```
 
-Configure `.env.local` (see `.env.example` / [`ENV_SETUP.md`](ENV_SETUP.md)):
+| Command | Description |
+|---------|-------------|
+| `npm run web` | Start Expo web dev server (best for browser preview) |
+| `npm start` | Start Expo Metro bundler (Expo Go / simulator) |
+| `npm run ios` / `npm run android` | Launch iOS simulator or Android emulator |
+| `npm run typecheck` | Run strict TypeScript check (`tsc --noEmit`) |
+| `npm run lint` | Run ESLint across `src/` and `App.tsx` |
+| `npm test` | Run all unit tests (validation, confidence, dates, errors, resolver, edge security) |
+| `npm run build:web` | Build static Expo web production bundle (`dist/`) |
+| `npm run test:e2e` | Run Playwright end-to-end web workflow tests |
 
-```bash
-EXPO_PUBLIC_SUPABASE_URL=your_supabase_url
-EXPO_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-```
+---
 
-Gemini lives only as an Edge Function secret (`GEMINI_API_KEY`) — never in the client.
+## Documentation
 
-```bash
-npm start          # Expo (runs a small connection diagnostic first)
-npm run web        # Browser (best for headless / cloud VMs)
-npm run ios        # iOS simulator
-npm run android    # Android emulator
-npm test           # Focused unit tests (validation, confidence, error copy)
-```
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — system design, security guardrails, RLS, and folder map
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — environment setup, Supabase migrations, Edge Function deployment, smoke tests
+- [`docs/WORKSHOP_DEMO.md`](docs/WORKSHOP_DEMO.md) — reproducible demo walkthrough and factual limitations
+- [`docs/PORTFOLIO_SUMMARY.md`](docs/PORTFOLIO_SUMMARY.md) — concise case-study summary
 
-## Workshop / portfolio notes
-
-- Reproducible demo + limitations: [`docs/WORKSHOP_DEMO.md`](docs/WORKSHOP_DEMO.md)
-- Short factual summary: [`docs/PORTFOLIO_SUMMARY.md`](docs/PORTFOLIO_SUMMARY.md)
-- `DEMO_MODE` in `src/config/demoMode.ts` — `false` = real review path (default); `true` = curated catalog auto-add for investor walkthroughs
-
-## Project structure
-
-```text
-src/
-  screens/          # Home, Scan, Add Product, Detail, Inventory, …
-  services/         # AI, barcode lookup, products, auth, notifications
-  utils/            # Confidence, validation, user-facing errors (tested)
-  config/           # demoMode, demoProducts, supabase
-supabase/
-  functions/        # analyze-product-image, lookup-product, …
-  migrations/
-docs/
-  screenshots/      # README product screens
-```
-
-## Troubleshooting
-
-**Expo package warnings** — run `npx expo install expo expo-file-system expo-image-picker expo-notifications`, then restart Metro.
-
-**Tunnel (`remote gone away`)** — retry `npx expo start --tunnel`, check [ngrok status](https://status.ngrok.com/), or use LAN (`npm start`) on the same Wi‑Fi.
-
-**Camera** — grant OS permission, or use Manual entry / (in `__DEV__`) the fixture review link on Scan.
+---
 
 ## License
 
-Private project. All rights reserved.
+[MIT](LICENSE)
